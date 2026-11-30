@@ -40,6 +40,17 @@ The ModAVD release script releases the module as part of the package release; Re
 
 For a standalone release artifact (for example to recheck on a device), you can still run the build manually on `main` (Actions → Build KernelSU LKM → Run workflow) to get the `verified-ksu-lkm-<target ID>` artifact, kept for 14 days.
 
+## Upgrading existing instances
+
+Upgrade to a ModAVD release that pins the new KernelSU module. Shut down any instances using KernelSU normally, then download the new components from **PC Check** or run `modavd components fetch --kernelsu`.
+
+- From the CLI, run `modavd ksu <i> install` for each affected instance to rebuild its ramdisk.
+- In the Manager, select **Remove KernelSU**, leave data cleanup unchecked, then select **Enable KernelSU**.
+
+Re-enabling KernelSU reinstalls the bundled `meta-overlayfs`. The bundled installer copies the existing `modules.img`, preserving the module contents stored in that image. Back up any custom settings or scripts in the `meta-overlayfs` directory first, because reinstalling replaces that directory.
+
+Once the cached module changes, its checksum no longer matches the record for the old ramdisk, so the instance uses the stock ramdisk until it is rebuilt.
+
 ## License and sources
 
 Scripts and configuration are Apache-2.0. KernelSU patches are GPL-2.0-only. See [LICENSE](LICENSE) for the full terms. The x86_64 AVD build approach draws on [avd-kernelsu-x86_64-MultiSU](https://github.com/imkamaran/avd-kernelsu-x86_64-MultiSU). `x86_64-seccomp-skip.patch` and `x86_64-do_syscall_64-fallback.patch` are taken from the `patches/` directory of [avd-kernelsu-x86_64](https://github.com/leemikepop/avd-kernelsu-x86_64) at commit `d82e42733f08a03220dbbe72d7d998c162ca74d6` and are licensed GPL-2.0-only. avd-kernelsu-x86_64-MultiSU is a fork of it and has the same two files at commit `c4c5f421ba74b58b49d0a9f47fed2da97a836e8c`. Their content is unchanged; only a source note was added at the top of each file.
