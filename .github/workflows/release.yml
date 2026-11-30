@@ -83,6 +83,14 @@ jobs:
             echo "::error::No target has a pinned LKM digest"
             exit 1
           fi
+          # download-artifact puts a single matching artifact straight into the path and only gives each artifact a
+          # directory of its own name when there are several (v0.44.1, the first tag, had one target and failed here).
+          one="verified-ksu-lkm-${pinned[0]}"
+          if (( ${#pinned[@]} == 1 )) && [[ ! -d "$VERIFIED/$one" ]]; then
+            mv "$VERIFIED" "$VERIFIED.single"
+            mkdir -p "$VERIFIED"
+            mv "$VERIFIED.single" "$VERIFIED/$one"
+          fi
           have=$(cd "$VERIFIED" && ls -1 | sort | tr '\n' ' ')
           want=$(printf 'verified-ksu-lkm-%s\n' "${pinned[@]}" | sort | tr '\n' ' ')
           if [[ "$have" != "$want" ]]; then
