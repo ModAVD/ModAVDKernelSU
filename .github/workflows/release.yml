@@ -1,0 +1,146 @@
+name: Release
+
+# Pushing a v0.N.P tag (the ModAVD package version this module ships with) builds every
+# target whose lkm_sha256 / lkm_size are pinned in targets.json, checks the output against
+# those pins, and creates a draft Release. The ModAVD release script publishes the draft
+# after the package release is approved.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'ModAVD/ModAVDKernelSU'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify tag name and that it is on main
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Only package versions. Tags in the old style (v3.3.1-a14-6.1) are not released by this workflow.
+          if [[ ! "$TAG" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Tag $TAG is not v0.N.P; not releasing"
+            exit 1
+          fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          # Full ref name: a tag called origin/main would otherwise win over the branch.
+          if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then
+            echo "::error::$TAG ($SHA) is not on main"
+            exit 1
+          fi
+
+  build:
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-ksu-lkm.yml
+    with:
+      target: all
+      release: true
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verified-ksu-lkm-*
+          path: ${{ runner.temp }}/verified
+      - name: Check modules against targets.json
+        shell: bash
+        env:
+          VERIFIED: ${{ runner.temp }}/verified
+          DIST: ${{ runner.temp }}/dist
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIST"
+          # Exactly the pinned targets, checked against the tag's own targets.json.
+          mapfile -t pinned < <(jq -r '.targets[] | select(.lkm_sha256 != null and .lkm_size != null) | .id' targets.json)
+          if (( ${#pinned[@]} == 0 )); then
+            echo "::error::No target has a pinned LKM digest"
+            exit 1
+          fi
+          have=$(cd "$VERIFIED" && ls -1 | sort | tr '\n' ' ')
+          want=$(printf 'verified-ksu-lkm-%s\n' "${pinned[@]}" | sort | tr '\n' ' ')
+          if [[ "$have" != "$want" ]]; then
+            echo "::error::Artifacts [$have] do not match pinned targets [$want]"
+            exit 1
+          fi
+          for id in "${pinned[@]}"; do
+            [[ "$id" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
+            ksu_version=$(jq -r --arg id "$id" '.targets[] | select(.id == $id) | .ksu_version' targets.json)
+            want_sha=$(jq -r --arg id "$id" '.targets[] | select(.id == $id) | .lkm_sha256' targets.json)
+            want_size=$(jq -r --arg id "$id" '.targets[] | select(.id == $id) | .lkm_size' targets.json)
+            [[ "$ksu_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$want_sha" =~ ^[0-9a-f]{64}$ ]]
+            [[ "$want_size" =~ ^[1-9][0-9]*$ ]]
+            ko="${id}_kernelsu-${ksu_version}_kernelsu.ko"
+            src="$VERIFIED/verified-ksu-lkm-$id"
+            got_sha=$(sha256sum "$src/$ko")
+            got_sha=${got_sha%% *}
+            got_size=$(stat -c %s "$src/$ko")
+            if [[ "$got_sha" != "$want_sha" || "$got_size" != "$want_size" ]]; then
+              echo "::error::$ko is $got_size bytes, $got_sha; targets.json pins $want_size bytes, $want_sha"
+              exit 1
+            fi
+            cp "$src/$ko" "$DIST/$ko"
+            cp "$src/$id.env" "$DIST/$id.env"
+          done
+          # One SHA256SUMS.txt over the modules, the same form as the earlier releases.
+          (cd "$DIST" && sha256sum -- *_kernelsu.ko > SHA256SUMS.txt)
+          cat "$DIST/SHA256SUMS.txt"
+      - name: Create draft release
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DIST: ${{ runner.temp }}/dist
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          version=${TAG#v}
+          # Drafts are not bound to their tag, so list every release, drafts included.
+          tags=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate --jq '.[].tag_name')
+          if grep -Fxq -- "$TAG" <<< "$tags"; then
+            echo "::error::A release for $TAG already exists (draft or published); not overwriting"
+            exit 1
+          fi
+          notes="$RUNNER_TEMP/notes.md"
+          if [[ -f "release/$version.md" ]]; then
+            cp "release/$version.md" "$notes"
+          else
+            {
+              echo "随 ModAVD $version 发布。"
+              echo
+              echo "Released with ModAVD $version."
+              echo
+              echo '```text'
+              cat "$DIST/SHA256SUMS.txt"
+              echo '```'
+            } > "$notes"
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$notes" "$DIST"/*

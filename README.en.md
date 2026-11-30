@@ -9,6 +9,7 @@ Builds `kernelsu.ko` for ModAVD's Android 14 API 34 Google APIs x86_64 r14 image
 - `x86_64-seccomp-skip.patch` preserves the kernel's decision to skip a system call when the call number is read again.
 - `x86_64-do_syscall_64-fallback.patch` selects the compatibility entry when r14 lacks `x64_sys_call`. It applies after the first patch.
 - `disable-module-unload.patch` disables live unloading. In-flight system calls may return to module code. Shut down the guest normally to remove the module.
+- `observer-release-mount-reference.patch` stops the package observer from pinning the `/data` mount. KernelSU watches `/data/system` to update its package list. It used to hold a path reference to that directory for as long as the watch existed, so `/data` could not be unmounted at shutdown: shutdown waited for the unmount timeout and was slower, and the next boot replayed the ext4 journal and ran a full check (ModAVD/ModAVD#309). The patch keeps the watch but releases the path reference right after registering it; the `fsnotify` mark holds the inode.
 
 Use Docker, Python 3, and Git on Linux x86_64. Prepare a full KernelSU clone containing the configured `ksu_commit` and pass the target ID, checkout path, and working directory to `build-target.sh`. Outputs are in `<target ID>/out` under that directory. The log includes the module SHA-256 and vermagic.
 
@@ -16,20 +17,28 @@ PR builds validate changes. While `lkm_sha256` and `lkm_size` are not pinned in 
 
 ## Release tag and file name
 
-This target's module is published in this repository's Release `v3.3.1-a14-6.1` as `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`. ModAVDManager's download URL hard-codes this tag and file name.
+The module is released together with the ModAVD package, and its tag follows the package.
 
-- Tag: `<ksu_version>-a<Android version>-<kernel major.minor>`, that is `ksu_version` followed by `kmi` with `android` shortened to `a` (`android14-6.1` → `a14-6.1`).
-- File name: `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, the same name as the file in the `verified-` artifact.
+- Tag: `v0.N.P`, the version of the ModAVD package that ships this module. A tag is made only in a release where the module changed (`targets.json`, patches, or build scripts); otherwise the package keeps the previous tag and nothing is released again.
+- File name, unchanged: `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, the same name as the file in the `verified-` artifact, for example `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`. The upstream KernelSU version stays in the file name. Each target also has `<target ID>.env` (its build inputs), and one `SHA256SUMS.txt` covers all `.ko` files.
+- The existing `v3.3.1-a14-6.1` was released under the old rule (`<ksu_version>-a<Android version>-<kernel major.minor>`) and stays as it is. The old rule gives the same tag when only the patches change and the KernelSU version does not, and Release assets cannot be replaced, so the rule was changed.
 
-Follow these rules when changing the KernelSU version or adding a target, and update ModAVDManager's download URL to match.
+The tag, file name, size, and SHA-256 that ModAVDManager downloads follow the package: a new tag means the package switches to the new set (to be recorded in the package's `components\kernelsu.json`, with the manager's built-in set as the fallback).
 
 ## How maintainers publish a new version
 
-1. When changing build inputs (`targets.json`, patches, scripts), reset `lkm_sha256` and `lkm_size` to `null` and open a PR. Once the PR build passes, download the `UNVERIFIED-candidate-…` artifact from that run's Actions page. The step summary shows its size and SHA-256.
+1. When changing build inputs (`targets.json`, patches, scripts), reset `lkm_sha256` and `lkm_size` to `null` and open a PR. Once the PR build passes, download the `UNVERIFIED-candidate-…` artifact from that run's Actions page. The step summary shows its size and SHA-256. A change users can see also adds a [`changelog.d`](changelog.d/README.md) file in the same PR.
 2. Validate the candidate on a disposable r14 test instance. Import it with `modavd components import-ksu <extracted .ko or folder> --lkm-sha256 <SHA-256 from the step summary>`, then check that it loads, its vermagic is the full kernel release, unloading returns EBUSY, and the guest boots and shuts down normally.
 3. Once it passes, copy the size and SHA-256 from the step summary into `lkm_size` and `lkm_sha256` in `targets.json` and open a PR. That PR build checks both the size and the digest and fails on a mismatch. When possible, confirm the digest with an independent build.
-4. After merging, run this workflow manually on `main` (Actions → Build KernelSU LKM → Run workflow) to get the `verified-ksu-lkm-<target ID>` artifact, kept for 14 days.
-5. Create the tag and Release named by the rules above, attach the `.ko`, `SHA256SUMS.txt`, and `.env` from the `verified-` artifact, and pin the same size and SHA-256 in ModAVDManager's KernelSU manifest.
+4. After merging, wait for the package release; the module is not released on its own. **Only targets whose pins are not `null` and are merged into `main` count as validated and can be released.** Targets still pinned to `null` are not released, and the package keeps the previous tag.
+
+The ModAVD release script releases the module as part of the package release; Releases are not created by hand:
+
+1. The script tags the `main` commit `v0.N.P`.
+2. The tag triggers [`release.yml`](.github/workflows/release.yml). It checks that the tag is `v0.N.P` and the commit is on `main`; skips targets pinned to `null` (and fails if all are); builds the modules with the same build workflow as above and compares them with the size and SHA-256 in `targets.json`; writes `SHA256SUMS.txt`; and creates a **draft** Release. If the tag already has a Release (draft or published), it fails instead of overwriting it.
+3. After the maintainer approves the package release, the script publishes the draft, then the package.
+
+For a standalone release artifact (for example to recheck on a device), you can still run the build manually on `main` (Actions → Build KernelSU LKM → Run workflow) to get the `verified-ksu-lkm-<target ID>` artifact, kept for 14 days.
 
 ## License and sources
 

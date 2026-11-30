@@ -9,6 +9,7 @@
 - `x86_64-seccomp-skip.patch` 保留内核已决定跳过的系统调用。后续重新读取系统调用号时仍保留这个结果。
 - `x86_64-do_syscall_64-fallback.patch` 在 r14 缺少 `x64_sys_call` 时选用现有兼容入口，按顺序在前一份补丁之后应用。
 - `disable-module-unload.patch` 禁止在线卸载。运行中的系统调用返回时仍可能经过模块代码，通过正常关闭客体移除模块。
+- `observer-release-mount-reference.patch` 修正包监听对 `/data` 挂载的占用。KernelSU 监听 `/data/system` 的变化来更新包列表，原来注册监听后一直持有这个目录的路径引用，`/data` 因此在关机时卸不掉，要等到卸载超时，关机变慢，下次开机还要回放 ext4 日志、全盘检查（ModAVD/ModAVD#309）。补丁保留监听，注册后立即释放路径引用，inode 交给 `fsnotify` 的标记持有。
 
 在 Linux x86_64 上使用 Docker、Python 3 和 Git。准备一份完整克隆，能解析配置中 `ksu_commit` 的 KernelSU Git 仓库，将目标 ID、该仓库路径和工作目录传给 `build-target.sh`。输出在工作目录的 `<目标 ID>/out`，日志包含模块的 SHA-256 和 vermagic。
 
@@ -16,20 +17,28 @@ PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `l
 
 ## 发布标签和文件名
 
-这个目标的模块发布在本仓库的 Release `v3.3.1-a14-6.1`，附件名是 `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`。ModAVDManager 的下载地址写死了这个标签和文件名。
+模块随 ModAVD 整包一起发版，标签跟整包走。
 
-- 标签：`<ksu_version>-a<Android 版本>-<内核主次版本>`，也就是 `ksu_version` 接上 `kmi` 把 `android` 缩写成 `a` 以后的部分（`android14-6.1` → `a14-6.1`）。
-- 文件名：`<目标 ID>_kernelsu-<ksu_version>_kernelsu.ko`，和 `verified-` 制品里的文件同名。
+- 标签：`v0.N.P`，就是带上这份模块的 ModAVD 整包版本。只在模块有变化（`targets.json`、补丁、构建脚本改了）的那一版才打；没变的版本沿用上一个标签，不重发。
+- 文件名不变：`<目标 ID>_kernelsu-<ksu_version>_kernelsu.ko`，和 `verified-` 制品里的文件同名，比如 `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`。KernelSU 上游版本留在文件名里。每个目标另附 `<目标 ID>.env`（构建输入），再加一份覆盖全部 `.ko` 的 `SHA256SUMS.txt`。
+- 已发的 `v3.3.1-a14-6.1` 是旧规则（`<ksu_version>-a<Android 版本>-<内核主次版本>`）下发的，保留不动。旧规则在 KernelSU 版本不变、只改补丁时会算出同一个标签，而 Release 的附件不能替换，所以改成了现在的规则。
 
-换 KernelSU 版本或者加目标时按这个规则起名，并同步改 ModAVDManager 的下载地址。
+ModAVDManager 下载模块用的标签、文件名、大小和 SHA-256 跟着整包走：出了新标签，整包要同步换成新的一组（以后由整包里的 `components\kernelsu.json` 记录，管理器读不到时用内置的那份）。
 
 ## 维护者怎么出一个新版本
 
-1. 改构建输入（`targets.json`、补丁、脚本）时，把 `lkm_sha256`、`lkm_size` 改回 `null`，开 PR。PR 构建通过后，在这次运行的 Actions 页面下载 `UNVERIFIED-candidate-…` 制品；step summary 里有它的大小和 SHA-256。
+1. 改构建输入（`targets.json`、补丁、脚本）时，把 `lkm_sha256`、`lkm_size` 改回 `null`，开 PR。PR 构建通过后，在这次运行的 Actions 页面下载 `UNVERIFIED-candidate-…` 制品；step summary 里有它的大小和 SHA-256。用户看得见的改动，在同一个 PR 里加一个 [`changelog.d`](changelog.d/README.md) 文件。
 2. 在一次性的 r14 测试实例上验证这份候选模块：用 `modavd components import-ksu <解压出的 .ko 或文件夹> --lkm-sha256 <step summary 里的 SHA-256>` 导入，然后确认能加载，vermagic 是完整的内核版本串，卸载返回 EBUSY，客体能正常开机和关机。
 3. 验证通过后，把 step summary 里的大小和 SHA-256 填进 `targets.json` 的 `lkm_size`、`lkm_sha256`，开 PR。这次 PR 构建会同时比对大小和哈希，不一致就失败。有条件时另做一次独立构建，确认哈希一致。
-4. 合并后，在 `main` 上手动触发这个工作流（Actions → Build KernelSU LKM → Run workflow），得到 `verified-ksu-lkm-<目标 ID>` 制品，保留 14 天。
-5. 按上面的规则建标签和 Release，把 `verified-` 制品里的 `.ko`、`SHA256SUMS.txt` 和 `.env` 挂成附件，再把同一组大小和 SHA-256 填进 ModAVDManager 的 KernelSU 清单。
+4. 合并以后等整包发版，不单独发。**钉值不是 `null`、并且已经合进 `main` 的目标，才算验证过、可以发**；钉值还是 `null` 的目标不发，整包沿用上一个标签。
+
+发版由 ModAVD 的发版脚本在整包发版时做，不手动建 Release：
+
+1. 脚本在 `main` 的提交上打 `v0.N.P` 标签。
+2. 标签触发 [`release.yml`](.github/workflows/release.yml)：确认标签是 `v0.N.P`、提交在 `main` 上；跳过钉值是 `null` 的目标（全是 `null` 就失败）；调用上面同一个构建工作流编出模块，和 `targets.json` 的大小、SHA-256 比对；生成 `SHA256SUMS.txt`，建**草稿** Release。同一个标签已经有 Release（草稿或正式）就失败，不覆盖。
+3. 维护者对整包回「发」以后，脚本把草稿转成正式，再发整包。
+
+要单独拿一份正式制品（比如上机复查），仍可以在 `main` 上手动触发构建（Actions → Build KernelSU LKM → Run workflow），得到 `verified-ksu-lkm-<目标 ID>` 制品，保留 14 天。
 
 ## 许可证和来源
 

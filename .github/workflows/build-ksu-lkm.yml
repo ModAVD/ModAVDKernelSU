@@ -7,6 +7,17 @@ on:
         description: Target id from targets.json (or "all")
         default: a14-api34-6.1
         type: string
+  # release.yml calls this with release: true to build every pinned target for a tag.
+  workflow_call:
+    inputs:
+      target:
+        description: Target id from targets.json (or "all")
+        default: all
+        type: string
+      release:
+        description: Build only targets with pinned digests and upload them as verified artifacts
+        default: false
+        type: boolean
   pull_request:
     paths:
       - build-lkm.sh
@@ -35,14 +46,35 @@ jobs:
         shell: bash
         env:
           INPUT_TARGET: ${{ inputs.target }}
+          INPUT_RELEASE: ${{ inputs.release == true }}
         run: |
           set -euo pipefail
           target="${INPUT_TARGET:-a14-api34-6.1}"
-          matrix=$(jq -ce --arg t "$target" '
-            [.targets[] | select($t == "all" or .id == $t)
-              | {id, ksu_version, ksu_commit, lkm_sha256, lkm_size}]
-            | select(length > 0)
-          ' targets.json)
+          if [[ "$INPUT_RELEASE" == "true" ]]; then
+            # A null pin means the module has not passed device validation: skip it, never release it.
+            skipped=$(jq -r --arg t "$target" '
+              [.targets[] | select($t == "all" or .id == $t)
+                | select(.lkm_sha256 == null or .lkm_size == null) | .id] | join(" ")
+            ' targets.json)
+            if [[ -n "$skipped" ]]; then
+              echo "::notice::Not released (no pinned LKM digest): $skipped"
+            fi
+            if ! matrix=$(jq -ce --arg t "$target" '
+              [.targets[] | select($t == "all" or .id == $t)
+                | select(.lkm_sha256 != null and .lkm_size != null)
+                | {id, ksu_version, ksu_commit, lkm_sha256, lkm_size}]
+              | select(length > 0)
+            ' targets.json); then
+              echo "::error::No selected target has a pinned lkm_sha256 and lkm_size; nothing to release"
+              exit 1
+            fi
+          else
+            matrix=$(jq -ce --arg t "$target" '
+              [.targets[] | select($t == "all" or .id == $t)
+                | {id, ksu_version, ksu_commit, lkm_sha256, lkm_size}]
+              | select(length > 0)
+            ' targets.json)
+          fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build:
@@ -136,8 +168,12 @@ jobs:
           path: ${{ runner.temp }}/ksu-candidate/*
           if-no-files-found: error
           retention-days: 5
+      # Manual runs on main, or release.yml on a v0.N.P tag (it checks that the tag is on main).
       - name: Upload verified LKM from upstream main
-        if: github.event_name == 'workflow_dispatch' && github.repository == 'ModAVD/ModAVDKernelSU' && github.ref == 'refs/heads/main' && matrix.target.lkm_sha256 != null
+        if: >-
+          github.repository == 'ModAVD/ModAVDKernelSU' && matrix.target.lkm_sha256 != null &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+          (inputs.release == true && startsWith(github.ref, 'refs/tags/v0.')))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-ksu-lkm-${{ matrix.target.id }}
