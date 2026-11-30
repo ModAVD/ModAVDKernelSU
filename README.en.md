@@ -19,7 +19,7 @@ PR builds validate changes. While `lkm_sha256` and `lkm_size` are not pinned in 
 
 The module is released together with the ModAVD package, and its tag follows the package.
 
-- Tag: `v0.N.P`, the version of the ModAVD package that ships this module. A tag is made only in a release where the module changed (`targets.json`, patches, or build scripts); otherwise the package keeps the previous tag and nothing is released again.
+- Tag: `v0.N.P`, the version of the ModAVD package that ships this module. A tag is made only in a release where `main` has new commits since the last release and `targets.json` on `main` pins the module (`tools/pubrel/chain-components.ps1` in ModAVD decides this at freeze); otherwise the package keeps the previous tag and nothing is released again.
 - File name, unchanged: `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, the same name as the file in the `verified-` artifact, for example `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`. The upstream KernelSU version stays in the file name. Each target also has `<target ID>.env` (its build inputs), and one `SHA256SUMS.txt` covers all `.ko` files.
 - The existing `v3.3.1-a14-6.1` was released under the old rule (`<ksu_version>-a<Android version>-<kernel major.minor>`) and stays as it is. The old rule gives the same tag when only the patches change and the KernelSU version does not, and Release assets cannot be replaced, so the rule was changed.
 

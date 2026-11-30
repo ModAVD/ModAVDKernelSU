@@ -19,7 +19,7 @@ PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `l
 
 模块随 ModAVD 整包一起发版，标签跟整包走。
 
-- 标签：`v0.N.P`，就是带上这份模块的 ModAVD 整包版本。只在模块有变化（`targets.json`、补丁、构建脚本改了）的那一版才打；没变的版本沿用上一个标签，不重发。
+- 标签：`v0.N.P`，就是带上这份模块的 ModAVD 整包版本。上次发布以后 `main` 有新提交、并且 `targets.json` 在 `main` 上钉着模块的那一版才打（ModAVD 的 `tools/pubrel/chain-components.ps1` 在冻结时判断）；其余的整包沿用上一个标签，不重发。
 - 文件名不变：`<目标 ID>_kernelsu-<ksu_version>_kernelsu.ko`，和 `verified-` 制品里的文件同名，比如 `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`。KernelSU 上游版本留在文件名里。每个目标另附 `<目标 ID>.env`（构建输入），再加一份覆盖全部 `.ko` 的 `SHA256SUMS.txt`。
 - 已发的 `v3.3.1-a14-6.1` 是旧规则（`<ksu_version>-a<Android 版本>-<内核主次版本>`）下发的，保留不动。旧规则在 KernelSU 版本不变、只改补丁时会算出同一个标签，而 Release 的附件不能替换，所以改成了现在的规则。
 
