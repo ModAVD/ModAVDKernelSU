@@ -23,7 +23,7 @@ PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `l
 - 文件名不变：`<目标 ID>_kernelsu-<ksu_version>_kernelsu.ko`，和 `verified-` 制品里的文件同名，比如 `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`。KernelSU 上游版本留在文件名里。每个目标另附 `<目标 ID>.env`（构建输入），再加一份覆盖全部 `.ko` 的 `SHA256SUMS.txt`。
 - 已发的 `v3.3.1-a14-6.1` 是旧规则（`<ksu_version>-a<Android 版本>-<内核主次版本>`）下发的，保留不动。旧规则在 KernelSU 版本不变、只改补丁时会算出同一个标签，而 Release 的附件不能替换，所以改成了现在的规则。
 
-ModAVDManager 下载模块用的标签、文件名、大小和 SHA-256 跟着整包走：出了新标签，整包要同步换成新的一组（以后由整包里的 `components\kernelsu.json` 记录，管理器读不到时用内置的那份）。
+ModAVDManager 下载模块用的标签、文件名、大小和 SHA-256 写在管理器的 `internal/kernelsu/profile.go` 里：出了新标签，就在管理器这一版的发版分支上改这几个值（和改管理器版本号同一步），随整包一起发。
 
 ## 维护者怎么出一个新版本
 
