@@ -1,0 +1,32 @@
+name: Changelog
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  changelog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout without persistent credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout ModAVD for the shared checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ModAVD/ModAVD
+          ref: main
+          path: .modavd
+          persist-credentials: false
+          sparse-checkout: scripts/checks.py
+          sparse-checkout-cone-mode: false
+      - name: Validate changelog fragments
+        shell: bash
+        run: >-
+          python3 -B -I -X utf8 -c
+          'from runpy import run_path; print("Changelog fragments checked:", run_path(".modavd/scripts/checks.py")["check_fragments"]("."))'
