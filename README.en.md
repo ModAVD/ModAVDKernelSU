@@ -2,14 +2,19 @@
 
 [简体中文](README.md) | **English**
 
-Builds `kernelsu.ko` for ModAVD's Android 14 API 34 Google APIs x86_64 r14 image. Its kernel release is `6.1.23-android14-4-00257-g7e35917775b8-ab9964412`. A generic prebuilt module for the same KMI is not guaranteed to load on this kernel.
+Builds `kernelsu.ko` for ModAVD's Android 14 API 34 Google APIs x86_64 r14 and Android 17 API 37 Google APIs x86_64 r08 images. Their kernel releases are `6.1.23-android14-4-00257-g7e35917775b8-ab9964412` (KMI `android14-6.1`) and `6.12.81-android16-6-g4f69fc7b210c-ab16167562` (KMI `android16-6.12`). A generic prebuilt module for the same KMI is not guaranteed to load on these kernels.
 
 `targets.json` pins the Google kernel SHA-256, kernel source commit, KernelSU source commit, and DDK image digest. The build verifies `kernel-ranchu` and the Android CI manifest, then fetches the exact source with Git. The container prepares the kernel using its `IKCONFIG` and verifies the module name and full kernel release in the resulting ELF's `.modinfo`.
 
-- `x86_64-seccomp-skip.patch` preserves the kernel's decision to skip a system call when the call number is read again.
-- `x86_64-do_syscall_64-fallback.patch` selects the compatibility entry when r14 lacks `x64_sys_call`. It applies after the first patch.
-- `disable-module-unload.patch` disables live unloading. In-flight system calls may return to module code. Shut down the guest normally to remove the module.
-- `observer-release-mount-reference.patch` stops the package observer from pinning the `/data` mount. KernelSU watches `/data/system` to update its package list. It used to hold a path reference to that directory for as long as the watch existed, so `/data` could not be unmounted at shutdown: shutdown waited for the unmount timeout and was slower, and the next boot replayed the ext4 journal and ran a full check (ModAVD/ModAVD#309). The patch keeps the watch but releases the path reference right after registering it; the `fsnotify` mark holds the inode.
+| Target | System image | Kernel | KMI | KernelSU | Patches from this repository |
+|---|---|---|---|---|---|
+| `a14-api34-6.1` | `x86_64-34_r14.zip` | `6.1.23-android14-4-00257-g7e35917775b8-ab9964412` | `android14-6.1` | `v3.3.1` | all four |
+| `a17-api37-6.12` | `x86_64-37.0_r08.zip` | `6.12.81-android16-6-g4f69fc7b210c-ab16167562` | `android16-6.12` | `v3.3.2` | `disable-module-unload`, `observer-release-mount-reference` |
+
+- `x86_64-seccomp-skip.patch` preserves the kernel's decision to skip a system call when the call number is read again. Listed only for `a14-api34-6.1`; KernelSU v3.3.2 already contains the same change.
+- `x86_64-do_syscall_64-fallback.patch` selects the compatibility entry when r14 lacks `x64_sys_call`. It applies after the first patch. Also listed only for `a14-api34-6.1`; KernelSU v3.3.2 already contains the same change.
+- `disable-module-unload.patch` disables live unloading. In-flight system calls may return to module code. Shut down the guest normally to remove the module. Used by both targets.
+- `observer-release-mount-reference.patch` stops the package observer from pinning the `/data` mount. KernelSU watches `/data/system` to update its package list. It used to hold a path reference to that directory for as long as the watch existed, so `/data` could not be unmounted at shutdown: shutdown waited for the unmount timeout and was slower, and the next boot replayed the ext4 journal and ran a full check (ModAVD/ModAVD#309). The patch keeps the watch but releases the path reference right after registering it; the `fsnotify` mark holds the inode. Used by both targets.
 
 Use Docker, Python 3, and Git on Linux x86_64. Prepare a full KernelSU clone containing the configured `ksu_commit` and pass the target ID, checkout path, and working directory to `build-target.sh`. Outputs are in `<target ID>/out` under that directory. The log includes the module SHA-256 and vermagic.
 
@@ -20,7 +25,7 @@ PR builds validate changes. While `lkm_sha256` and `lkm_size` are not pinned in 
 The module is released together with the ModAVD package, and its tag follows the package.
 
 - Tag: `v0.N.P`, the version of the ModAVD package that ships this module. A tag is made only in a release where `main` has new commits since the last release and `targets.json` on `main` pins the module (`tools/pubrel/chain-components.ps1` in ModAVD decides this at freeze); otherwise the package keeps the previous tag and nothing is released again.
-- File name, unchanged: `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, the same name as the file in the `verified-` artifact, for example `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko`. The upstream KernelSU version stays in the file name. Each target also has `<target ID>.env` (its build inputs), and one `SHA256SUMS.txt` covers all `.ko` files.
+- File name, unchanged: `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, the same name as the file in the `verified-` artifact, for example `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko` or `a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko`. The upstream KernelSU version stays in the file name. Each target also has `<target ID>.env` (its build inputs), and one `SHA256SUMS.txt` covers all `.ko` files.
 - The existing `v3.3.1-a14-6.1` was released under the old rule (`<ksu_version>-a<Android version>-<kernel major.minor>`) and stays as it is. The old rule gives the same tag when only the patches change and the KernelSU version does not, and Release assets cannot be replaced, so the rule was changed.
 
 The tag, file name, size, and SHA-256 that ModAVDManager downloads are pinned in the manager's `internal/kernelsu/profile.go`: a new tag means changing them on the manager's release branch for that version (in the same step as its version number), and they ship with the package.
@@ -28,7 +33,7 @@ The tag, file name, size, and SHA-256 that ModAVDManager downloads are pinned in
 ## How maintainers publish a new version
 
 1. When changing build inputs (`targets.json`, patches, scripts), reset `lkm_sha256` and `lkm_size` to `null` and open a PR. Once the PR build passes, download the `UNVERIFIED-candidate-…` artifact from that run's Actions page. The step summary shows its size and SHA-256. A change users can see also adds a [`changelog.d`](changelog.d/README.md) file in the same PR.
-2. Validate the candidate on a disposable r14 test instance. Import it with `modavd components import-ksu <extracted .ko or folder> --lkm-sha256 <SHA-256 from the step summary>`, then check that it loads, its vermagic is the full kernel release, unloading returns EBUSY, and the guest boots and shuts down normally.
+2. Validate the candidate on a disposable instance of the matching image (r14 for a14, 37.0 r08 for a17). Import it with `modavd components import-ksu <extracted .ko or folder> --lkm-sha256 <SHA-256 from the step summary>`, then check that it loads, its vermagic is the full kernel release, unloading returns EBUSY, and the guest boots and shuts down normally.
 3. Once it passes, copy the size and SHA-256 from the step summary into `lkm_size` and `lkm_sha256` in `targets.json` and open a PR. That PR build checks both the size and the digest and fails on a mismatch. When possible, confirm the digest with an independent build.
 4. After merging, wait for the package release; the module is not released on its own. **Only targets whose pins are not `null` and are merged into `main` count as validated and can be released.** Targets still pinned to `null` are not released, and the package keeps the previous tag.
 
