@@ -37,6 +37,8 @@ Starting with 1.0.0, the module has its own version, independent of the full Mod
 
 For a standalone release artifact (for example to recheck on a device), you can still run the build manually on `main` (Actions → Build KernelSU LKM → Run workflow) to get the `verified-ksu-lkm-<target ID>` artifact, kept for 14 days.
 
+`gh release create` first creates a draft while uploading assets. If an upload fails and leaves that draft behind, delete only the draft Release (keep the existing tag), then retry the workflow.
+
 ## Upstream KernelSU mirror
 
 [Mirror upstream KernelSU](.github/workflows/mirror-upstream.yml) checks the latest final release of `tiann/KernelSU` daily. You can also dispatch it on the organization's `main` for a specific upstream version. An existing `upstream-vX.Y.Z` is never overwritten. The mirror retains the upstream filenames for x86_64 `ksuinit`, Android `ksud`, the generic android16-6.12 LKM, and the manager APK, and adds a source archive for that upstream tag and `SHA256SUMS.txt`.

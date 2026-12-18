@@ -37,6 +37,8 @@ PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `l
 
 要单独拿一份正式制品（比如上机复查），仍可以在 `main` 上手动触发构建（Actions → Build KernelSU LKM → Run workflow），得到 `verified-ksu-lkm-<目标 ID>` 制品，保留 14 天。
 
+`gh release create` 带附件时先建草稿再上传；若上传失败留下草稿，重跑前先删除草稿 Release，保留原 tag。
+
 ## 上游 KernelSU 镜像
 
 [Mirror upstream KernelSU](.github/workflows/mirror-upstream.yml) 每天查询 `tiann/KernelSU` 最新的正式发布，也可以在组织仓库的 `main` 上手动指定上游版本。已有 `upstream-vX.Y.Z` 时不覆盖。附件保留对应上游文件名：x86_64 的 `ksuinit`、Android `ksud`、android16-6.12 通用 LKM 和管理应用 APK，另附该上游标签的源码归档与 `SHA256SUMS.txt`。
