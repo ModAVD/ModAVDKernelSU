@@ -66,14 +66,15 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^upstream-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$GITHUB_REF" == refs/heads/main && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          existing=$(git ls-remote --tags --refs origin "refs/tags/$TAG")
-          release_tags=$(gh api --paginate 'repos/ModAVD/ModAVDKernelSU/releases?per_page=100' --jq '.[].tag_name')
-          if [[ -n "$existing" ]] || grep -Fxq -- "$TAG" <<< "$release_tags"; then
-            echo "Mirror already exists; no upload."
+          (cd "$RUNNER_TEMP/mirror/dist" && sha256sum --strict -c SHA256SUMS.txt)
+          export GITHUB_OUTPUT="$RUNNER_TEMP/mirror-preflight.out"
+          : > "$GITHUB_OUTPUT"
+          python3 -X utf8 scripts/mirror_upstream.py publish-preflight
+          if ! grep -Fxq ready=true "$GITHUB_OUTPUT"; then
+            echo "Published mirror already exists; no upload."
             exit 0
           fi
           cd "$RUNNER_TEMP/mirror/dist"
-          sha256sum --strict -c SHA256SUMS.txt
           gh release create "$TAG" --repo github.com/ModAVD/ModAVDKernelSU --target "$GITHUB_SHA" \
             --latest=false --title "KernelSU ${TAG#upstream-} (upstream mirror)" \
             --notes-file "$RUNNER_TEMP/mirror/notes.md" ./*
