@@ -18,7 +18,7 @@
 
 在 Linux x86_64 上使用 Docker、Python 3 和 Git。准备一份完整克隆，能解析配置中 `ksu_commit` 的 KernelSU Git 仓库，将目标 ID、该仓库路径和工作目录传给 `build-target.sh`。输出在工作目录的 `<目标 ID>/out`，日志包含模块的 SHA-256 和 vermagic。
 
-PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `lkm_size` 时，构建会把产物上传成名为 `UNVERIFIED-candidate-<目标 ID>-<提交短哈希>` 的制品，保留 5 天，只供上机验证，不是正式版。ModAVDManager 不会下载候选制品，界面里也导入不了；要上机验证，用 `modavd components import-ksu <文件或文件夹> --lkm-sha256 <SHA-256>` 显式信任后导入。正式制品只在官方仓库 `main` 的手动构建或发版调用中、且输出和钉住的大小、SHA-256 都一致时上传，名字是 `verified-ksu-lkm-<目标 ID>`。安装包不包含模块。对应源码和许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `lkm_size` 时，构建会把产物上传成名为 `UNVERIFIED-candidate-<目标 ID>-<提交短哈希>` 的制品，保留 5 天，只供上机验证，不是正式版。ModAVDManager 不会下载候选制品，界面里也导入不了；要上机验证，用 `modavd components import-ksu <文件或文件夹> --lkm-sha256 <SHA-256>` 显式信任后导入。正式制品只在官方仓库 `main` 的手动构建或已核验的发版标签中、且输出和钉住的大小、SHA-256 都一致时上传，名字是 `verified-ksu-lkm-<目标 ID>`。安装包不包含模块。对应源码和许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 ## 发布标签和文件名
 
@@ -32,8 +32,8 @@ PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `l
 1. 改构建输入（`targets.json`、补丁、脚本）时，把 `lkm_sha256`、`lkm_size` 改回 `null`，开 PR。PR 构建通过后，在这次运行的 Actions 页面下载 `UNVERIFIED-candidate-…` 制品；step summary 里有它的大小和 SHA-256。用户看得见的改动，在同一个 PR 里加一个 [`changelog.d`](changelog.d/README.md) 文件。
 2. 在一次性的对应镜像测试实例上验证这份候选模块（a14 用 r14，a17 用 37.0 r08）：用 `modavd components import-ksu <解压出的 .ko 或文件夹> --lkm-sha256 <step summary 里的 SHA-256>` 导入，然后确认能加载，vermagic 是完整的内核版本串，卸载返回 EBUSY，客体能正常开机和关机。
 3. 验证通过后，把 step summary 里的大小和 SHA-256 填进 `targets.json` 的 `lkm_size`、`lkm_sha256`，开 PR。这次 PR 构建会同时比对大小和哈希，不一致就失败。有条件时另做一次独立构建，确认哈希一致。
-4. **只有钉了大小和 SHA-256 且已经合进 `main` 的目标才发。** 在组织仓库的 `main` 上运行 [Release](.github/workflows/release.yml)，输入不带 `v` 的三段版本（如 `1.0.0`）；这里没有版本文件，不需要先提交改号。
-5. CI 跳过未钉的目标（没有可发目标就失败），重新编译并同时核大小和 SHA-256；从上次标签以来新增的 `changelog.d/` 条目生成双语说明，建立正式 Release，不建草稿、不手动打标签，也不需要预先提交校验表。
+4. **只有钉了大小和 SHA-256 且已经合进 `main` 的目标才发。** 有写权限的人在组织仓库的该 `main` 提交上执行 `git tag vX.Y.Z && git push origin vX.Y.Z`，替换成实际版本。没有版本文件要改。先核对 changelog 条目；不要用网页草稿 Release 建标签。
+5. CI 跳过未钉的目标（没有可发目标就失败），重新编译并同时核大小和 SHA-256；从上次标签以来新增的 `changelog.d/` 条目生成双语说明，建立正式 Release，沿用推上去的标签，不建草稿，也不需要预先提交校验表。
 
 要单独拿一份正式制品（比如上机复查），仍可以在 `main` 上手动触发构建（Actions → Build KernelSU LKM → Run workflow），得到 `verified-ksu-lkm-<目标 ID>` 制品，保留 14 天。
 
