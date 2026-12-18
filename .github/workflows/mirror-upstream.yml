@@ -1,0 +1,79 @@
+name: Mirror upstream KernelSU
+
+on:
+  schedule:
+    - cron: "27 4 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional official upstream version (default latest)
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: mirror-upstream-kernelsu
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'ModAVD/ModAVDKernelSU'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.mirror.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch and verify official upstream files
+        id: mirror
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_VERSION: ${{ inputs.version }}
+        run: python3 -X utf8 scripts/mirror_upstream.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.mirror.outputs.tag != ''
+        with:
+          name: mirror-upstream
+          path: ${{ runner.temp }}/mirror/
+          if-no-files-found: error
+
+  publish:
+    if: github.repository == 'ModAVD/ModAVDKernelSU' && needs.prepare.outputs.tag != ''
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mirror-upstream
+          path: ${{ runner.temp }}/mirror/
+      - name: Publish the mirror without changing latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^upstream-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          existing=$(git ls-remote --tags --refs origin "refs/tags/$TAG")
+          release_tags=$(gh api --paginate 'repos/ModAVD/ModAVDKernelSU/releases?per_page=100' --jq '.[].tag_name')
+          if [[ -n "$existing" ]] || grep -Fxq -- "$TAG" <<< "$release_tags"; then
+            echo "Mirror already exists; no upload."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/mirror/dist"
+          sha256sum --strict -c SHA256SUMS.txt
+          gh release create "$TAG" --repo github.com/ModAVD/ModAVDKernelSU --target "$GITHUB_SHA" \
+            --latest=false --title "KernelSU ${TAG#upstream-} (upstream mirror)" \
+            --notes-file "$RUNNER_TEMP/mirror/notes.md" ./*
