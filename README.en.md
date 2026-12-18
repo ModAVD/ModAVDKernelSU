@@ -18,32 +18,30 @@ Builds `kernelsu.ko` for ModAVD's Android 14 API 34 Google APIs x86_64 r14 and A
 
 Use Docker, Python 3, and Git on Linux x86_64. Prepare a full KernelSU clone containing the configured `ksu_commit` and pass the target ID, checkout path, and working directory to `build-target.sh`. Outputs are in `<target ID>/out` under that directory. The log includes the module SHA-256 and vermagic.
 
-PR builds validate changes. While `lkm_sha256` and `lkm_size` are not pinned in `targets.json`, the build uploads its output as an artifact named `UNVERIFIED-candidate-<target ID>-<short commit hash>`, kept for 5 days, for device testing only. It is not a release. ModAVDManager never downloads a candidate, and its UI cannot import one. For device testing, import it with `modavd components import-ksu <file or folder> --lkm-sha256 <SHA-256>`, which explicitly trusts that digest. The release artifact, `verified-ksu-lkm-<target ID>`, is uploaded only by a manual build on the official repository's `main`, and only when the output matches both the pinned size and SHA-256. The module is excluded from the installer. See [THIRD_PARTY.md](THIRD_PARTY.md) for corresponding source and licensing.
+PR builds validate changes. While `lkm_sha256` and `lkm_size` are not pinned in `targets.json`, the build uploads its output as an artifact named `UNVERIFIED-candidate-<target ID>-<short commit hash>`, kept for 5 days, for device testing only. It is not a release. ModAVDManager never downloads a candidate, and its UI cannot import one. For device testing, import it with `modavd components import-ksu <file or folder> --lkm-sha256 <SHA-256>`, which explicitly trusts that digest. The release artifact, `verified-ksu-lkm-<target ID>`, is uploaded only by a manual build or release workflow call on the official repository's `main`, and only when the output matches both the pinned size and SHA-256. The module is excluded from the installer. See [THIRD_PARTY.md](THIRD_PARTY.md) for corresponding source and licensing.
 
 ## Release tag and file name
 
-The module is released together with the ModAVD package, and its tag follows the package.
+Starting with 1.0.0, the module has its own version, independent of the full ModAVD package. Bump minor for any `feat` or `remove`, patch for `fix` or `change` only, and major only at a maintainer's direction.
 
-- Tag: `v0.N.P`, the version of the ModAVD package that ships this module. A tag is made only in a release where `main` has new commits since the last release and `targets.json` on `main` pins the module (`tools/pubrel/chain-components.ps1` in ModAVD decides this at freeze); otherwise the package keeps the previous tag and nothing is released again.
-- File name, unchanged: `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, the same name as the file in the `verified-` artifact, for example `a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko` or `a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko`. The upstream KernelSU version stays in the file name. Each target also has `<target ID>.env` (its build inputs), and one `SHA256SUMS.txt` covers all `.ko` files.
-- The existing `v3.3.1-a14-6.1` was released under the old rule (`<ksu_version>-a<Android version>-<kernel major.minor>`) and stays as it is. The old rule gives the same tag when only the patches change and the KernelSU version does not, and Release assets cannot be replaced, so the rule was changed.
-
-The tag, file name, size, and SHA-256 that ModAVDManager downloads are pinned in the manager's `internal/kernelsu/profile.go`: a new tag means changing them on the manager's release branch for that version (in the same step as its version number), and they ship with the package.
+- Final tags are `vX.Y.Z`. Module filenames remain `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, for example `a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko`. The upstream version stays in the filename. A release also includes each target's `.env` and one `SHA256SUMS.txt` covering all other assets.
+- Historical tags and releases remain unchanged. The tag, filename, size and digest still live in ModAVDManager's `internal/kernelsu/profile.go`. Update that pin in a separate manager PR when adopting a new module, not by altering an old release.
 
 ## How maintainers publish a new version
 
 1. When changing build inputs (`targets.json`, patches, scripts), reset `lkm_sha256` and `lkm_size` to `null` and open a PR. Once the PR build passes, download the `UNVERIFIED-candidate-…` artifact from that run's Actions page. The step summary shows its size and SHA-256. A change users can see also adds a [`changelog.d`](changelog.d/README.md) file in the same PR.
 2. Validate the candidate on a disposable instance of the matching image (r14 for a14, 37.0 r08 for a17). Import it with `modavd components import-ksu <extracted .ko or folder> --lkm-sha256 <SHA-256 from the step summary>`, then check that it loads, its vermagic is the full kernel release, unloading returns EBUSY, and the guest boots and shuts down normally.
 3. Once it passes, copy the size and SHA-256 from the step summary into `lkm_size` and `lkm_sha256` in `targets.json` and open a PR. That PR build checks both the size and the digest and fails on a mismatch. When possible, confirm the digest with an independent build.
-4. After merging, wait for the package release; the module is not released on its own. **Only targets whose pins are not `null` and are merged into `main` count as validated and can be released.** Targets still pinned to `null` are not released, and the package keeps the previous tag.
-
-The ModAVD release script releases the module as part of the package release; Releases are not created by hand:
-
-1. The script tags the `main` commit `v0.N.P`.
-2. The tag triggers [`release.yml`](.github/workflows/release.yml). It checks that the tag is `v0.N.P` and the commit is on `main`; skips targets pinned to `null` (and fails if all are); builds the modules with the same build workflow as above and compares them with the size and SHA-256 in `targets.json`; writes `SHA256SUMS.txt`; and creates a **draft** Release. If the tag already has a Release (draft or published), it fails instead of overwriting it.
-3. After the maintainer approves the package release, the script publishes the draft, then the package.
+4. **Only targets already pinned by both size and SHA-256 on `main` are released.** Run [Release](.github/workflows/release.yml) on the organization's `main` with the three-part version without `v` (for example, `1.0.0`). This repository has no version file to bump first.
+5. CI skips unpinned targets (and fails if none can ship), rebuilds the others, and verifies both size and SHA-256. It generates bilingual notes from new `changelog.d/` fragments since the last tag and creates the final release. No draft, manual tag, or precommitted checksum is needed.
 
 For a standalone release artifact (for example to recheck on a device), you can still run the build manually on `main` (Actions → Build KernelSU LKM → Run workflow) to get the `verified-ksu-lkm-<target ID>` artifact, kept for 14 days.
+
+## Upstream KernelSU mirror
+
+[Mirror upstream KernelSU](.github/workflows/mirror-upstream.yml) checks the latest final release of `tiann/KernelSU` daily. You can also dispatch it on the organization's `main` for a specific upstream version. An existing `upstream-vX.Y.Z` is never overwritten. The mirror retains the upstream filenames for x86_64 `ksuinit`, Android `ksud`, the generic android16-6.12 LKM, and the manager APK, and adds a source archive for that upstream tag and `SHA256SUMS.txt`.
+
+The generic LKM does not replace the AVD module built, validated and pinned by this repository. A mirror is not marked latest, and existing `ksu-src-*` source releases remain unchanged.
 
 ## Upgrading existing instances
 

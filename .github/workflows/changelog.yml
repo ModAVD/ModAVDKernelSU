@@ -16,6 +16,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test release metadata and mirror asset selection
+        run: |
+          python3 -B -X utf8 -m unittest discover -s scripts -p test_component_release.py
+          python3 -B -X utf8 -m unittest discover -s scripts -p test_mirror_upstream.py
       - name: Checkout ModAVD for the shared checker
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
