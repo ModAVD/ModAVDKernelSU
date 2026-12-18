@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from component_release import sum_assets, version_parts
@@ -44,9 +45,8 @@ def select_release(data: dict, expected: str | None = None) -> tuple[str, dict]:
             raise ValueError(f"Missing, duplicate, or unfinished asset: {name}")
         asset = matches[0]
         size, digest = asset["size"], asset.get("digest")
-        if type(size) is not int or size <= 0 or (
-            digest is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
-        ):
+        if (type(size) is not int or size <= 0 or not isinstance(digest, str)
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
             raise ValueError(f"Invalid asset metadata: {name}")
         selected[name] = {"size": size, "digest": digest}
     return tag, selected
@@ -55,19 +55,60 @@ def select_release(data: dict, expected: str | None = None) -> tuple[str, dict]:
 def verify_asset(path: Path, expected: dict) -> None:
     if path.stat().st_size != expected["size"]:
         raise ValueError(f"Upstream asset size mismatch: {path.name}")
-    if expected["digest"] is not None:
-        with path.open("rb") as source:
-            digest = hashlib.file_digest(source, "sha256").hexdigest()
-        if f"sha256:{digest}" != expected["digest"]:
-            raise ValueError(f"Upstream asset digest mismatch: {path.name}")
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    if f"sha256:{digest}" != expected["digest"]:
+        raise ValueError(f"Upstream asset digest mismatch: {path.name}")
 
 
-def already_mirrored(tag: str) -> bool:
-    refs = output("git", "ls-remote", "--tags", "--refs", "origin", f"refs/tags/{tag}")
-    releases = output(
-        "gh", "api", "--paginate", f"repos/{MIRROR}/releases?per_page=100", "--jq", ".[].tag_name"
-    ).splitlines()
-    return bool(refs) or tag in releases
+def tag_exists(tag: str) -> bool:
+    return bool(output("git", "ls-remote", "--tags", "--refs", "origin", f"refs/tags/{tag}"))
+
+
+def releases_for_tag(tag: str) -> list[dict]:
+    pages = json.loads(output(
+        "gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
+        f"repos/{MIRROR}/releases?per_page=100",
+    ))
+    matching = [release for page in pages for release in page if release["tag_name"] == tag]
+    if any(type(release["draft"]) is not bool for release in matching):
+        raise ValueError("Invalid mirror release draft state.")
+    return matching
+
+
+def should_prepare(tag: str) -> bool:
+    if any(not release["draft"] for release in releases_for_tag(tag)):
+        return False
+    if tag_exists(tag):
+        raise ValueError("Mirror tag exists without a published release; maintainer action is required.")
+    return True
+
+
+def publish_preflight(tag: str) -> bool:
+    if os.environ.get("GITHUB_REPOSITORY") != MIRROR or os.environ.get("GITHUB_REF") != "refs/heads/main":
+        raise ValueError("Recover drafts only from the mirror repository's main branch.")
+    if not re.fullmatch(r"upstream-v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("Invalid mirror tag.")
+    releases = releases_for_tag(tag)
+    if any(not release["draft"] for release in releases):
+        return False
+    if tag_exists(tag):
+        raise ValueError("Mirror tag exists without a published release; maintainer action is required.")
+    if len(releases) > 1:
+        raise ValueError("Multiple same-tag drafts; maintainer action is required.")
+    if releases:
+        release_id = releases[0]["id"]
+        if type(release_id) is not int or release_id <= 0:
+            raise ValueError("Invalid mirror draft ID.")
+        endpoint = f"repos/{MIRROR}/releases/{release_id}"
+        current = json.loads(output("gh", "api", "--hostname", "github.com", endpoint))
+        if (current.get("id") != release_id or current.get("tag_name") != tag
+                or current.get("draft") is not True or current["published_at"] is not None):
+            raise ValueError("Mirror draft changed before cleanup; leave it untouched.")
+        # CLI normally attempts cleanup, but interruption or cleanup API failure leaves a draft.
+        # Delete only the re-read draft release by ID, never its tag or a published release.
+        subprocess.run(["gh", "api", "--hostname", "github.com", "-X", "DELETE", endpoint], check=True)
+    return True
 
 
 def main() -> None:
@@ -83,7 +124,7 @@ def main() -> None:
     release = json.loads(output("gh", "api", f"repos/{UPSTREAM}/releases/{path}"))
     tag, assets = select_release(release, expected)
     mirror_tag = f"upstream-{tag}"
-    if already_mirrored(mirror_tag):
+    if not should_prepare(mirror_tag):
         print(f"{mirror_tag} already exists; no upload.")
         return
 
@@ -123,6 +164,13 @@ def main() -> None:
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] == ["publish-preflight"]:
+            if publish_preflight(os.environ["TAG"]):
+                with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as outputs:
+                    outputs.write("ready=true\n")
+        elif len(sys.argv) == 1:
+            main()
+        else:
+            raise ValueError("Expected no arguments or publish-preflight.")
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
