@@ -24,6 +24,13 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], encoding="utf-8").strip()
 
 
+def version_parts(version: str) -> tuple[int, ...]:
+    """Keep the numeric version parser used by the upstream mirror."""
+    if not VERSION.fullmatch(version):
+        raise ValueError(f"Not a three-part numeric version: {version!r}")
+    return tuple(map(int, version.split(".")))
+
+
 def release_notes(changelog: Path, previous_paths: set[str]) -> str:
     grouped: dict[str, list[list[str]]] = {kind: [[], []] for kind in HEADINGS}
     for path in sorted(changelog.glob("*.md"), key=lambda file: file.name.encode("utf-8")):
