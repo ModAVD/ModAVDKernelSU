@@ -1,15 +1,11 @@
 name: Release
 
-# Dispatch on main to build only device-validated targets and publish the
+# Tag a main commit to build only device-validated targets and publish the
 # component at its own version. Size and SHA-256 pins still gate both builds
 # and the final module assets; the package version does not control this workflow.
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Component version, without v (example 1.0.0)
-        required: true
-        type: string
+  push:
+    tags: ['v*']
 
 permissions: {}
 
@@ -19,21 +15,30 @@ concurrency:
 
 jobs:
   check:
-    if: github.repository == 'ModAVD/ModAVDKernelSU'
+    if: github.repository == 'ModAVD/ModAVDKernelSU' && github.event.created && !github.event.deleted
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+      previous: ${{ steps.tag.outputs.previous }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout the triggering commit with main and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
           fetch-depth: 0
-      - name: Validate release version and checkout
+          persist-credentials: false
+      - name: Verify the tag, source commit, and numeric release order
+        id: tag
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
-        run: python3 -X utf8 scripts/component_release.py "$VERSION" "$GITHUB_REF" "$GITHUB_SHA"
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 -B -I -X utf8 scripts/tag_release.py check "$TAG" "$GITHUB_REF" "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
 
   build:
     if: github.repository == 'ModAVD/ModAVDKernelSU'
@@ -44,10 +49,11 @@ jobs:
     with:
       target: all
       release: true
+      source_commit: ${{ needs.check.outputs.commit }}
 
   publish:
     if: github.repository == 'ModAVD/ModAVDKernelSU'
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -55,6 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.check.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -112,51 +119,26 @@ jobs:
       - name: Write notes and SHA256SUMS.txt
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          PREVIOUS: ${{ needs.check.outputs.previous }}
         run: |
           set -euo pipefail
-          python3 -X utf8 scripts/component_release.py "$VERSION" "$GITHUB_REF" "$GITHUB_SHA" \
+          python3 -X utf8 scripts/component_release.py --previous "$PREVIOUS" \
             --dist "$RUNNER_TEMP/dist" --notes "$RUNNER_TEMP/notes.md"
-      - name: Publish the component release
+      - name: Publish from the existing validated tag and verify it again
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ needs.check.outputs.commit }}
         run: |
           set -euo pipefail
-          tag="v$VERSION"
-          release_tags=$(gh api --paginate 'repos/ModAVD/ModAVDKernelSU/releases?per_page=100' --jq '.[].tag_name')
-          if grep -Fxq -- "$tag" <<< "$release_tags"; then
+          python3 -B -I -X utf8 scripts/tag_release.py verify-remote "$TAG" "$TARGET" --check-order
+          # Reject every existing Release for this tag, including drafts.
+          release_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$TAG" <<< "$release_tags"; then
             echo "::error::Release already exists"; exit 1
           fi
-          existing=$(git ls-remote --tags --refs origin "refs/tags/$tag")
-          [[ -z "$existing" ]]
-          gh release create "$tag" --repo github.com/ModAVD/ModAVDKernelSU --target "$GITHUB_SHA" \
+          gh release create "$TAG" --repo "github.com/$GITHUB_REPOSITORY" --verify-tag \
             --title "ModAVDKernelSU $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/dist/"*
-      - name: Verify the published tag points to the dispatch commit
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          endpoint="repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION"
-          for ((depth = 0; depth < 8; depth++)); do
-            object=$(gh api --hostname github.com "$endpoint" --jq '.object | [.type, .sha] | @tsv')
-            IFS=$'\t' read -r type sha <<< "$object"
-            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-            case "$type" in
-              commit)
-                if [[ "$sha" != "$GITHUB_SHA" ]]; then
-                  echo "Published tag v$VERSION does not point to the workflow commit." >&2
-                  exit 1
-                fi
-                exit 0
-                ;;
-              tag) endpoint="repos/$GITHUB_REPOSITORY/git/tags/$sha" ;;
-              *) break ;;
-            esac
-          done
-          echo "Published tag v$VERSION does not resolve to a commit." >&2
-          exit 1
+          python3 -B -I -X utf8 scripts/tag_release.py verify-remote "$TAG" "$TARGET"
