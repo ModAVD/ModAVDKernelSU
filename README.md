@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-为 ModAVD 的 Android 14 API 34 Google APIs x86_64 r14 和 Android 17 API 37 Google APIs x86_64 r08 镜像构建 `kernelsu.ko`。两者的内核分别是 `6.1.23-android14-4-00257-g7e35917775b8-ab9964412`（KMI `android14-6.1`）和 `6.12.81-android16-6-g4f69fc7b210c-ab16167562`（KMI `android16-6.12`）。同 KMI 的通用预编译模块不能保证在这些内核上加载。
+构建 ModAVD 用的 KernelSU 内核模块 `kernelsu.ko`。Android 17 用的模块随 ModAVD 整包发布；Android 14 老实例用的，在管理器的「组件」页下载。模块按系统镜像的内核编译，并带上下面的补丁，不用上游的通用模块。
 
 `targets.json` 锁定 Google 内核 SHA-256、内核源码提交、KernelSU 源码提交和 DDK 镜像 digest。构建首先核对镜像归档里的 `kernel-ranchu` 与 Android CI 清单，再通过 Git 取对应源码。容器里根据 `IKCONFIG` 准备源码，构建后读取 ELF 的 `.modinfo` 并核对模块名和完整内核版本。
 
@@ -18,19 +18,26 @@
 
 在 Linux x86_64 上使用 Docker、Python 3 和 Git。准备一份完整克隆，能解析配置中 `ksu_commit` 的 KernelSU Git 仓库，将目标 ID、该仓库路径和工作目录传给 `build-target.sh`。输出在工作目录的 `<目标 ID>/out`，日志包含模块的 SHA-256 和 vermagic。
 
-PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `lkm_size` 时，构建会把产物上传成名为 `UNVERIFIED-candidate-<目标 ID>-<提交短哈希>` 的制品，保留 5 天，只供上机验证，不是正式版。ModAVDManager 不会下载候选制品，界面里也导入不了；要上机验证，用 `modavd components import-ksu <文件或文件夹> --lkm-sha256 <SHA-256>` 显式信任后导入。正式制品只在官方仓库 `main` 的手动构建或已核验的发版标签中、且输出和钉住的大小、SHA-256 都一致时上传，名字是 `verified-ksu-lkm-<目标 ID>`。安装包不包含模块。对应源码和许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+PR 构建的产物看 `targets.json`：
+
+- 目标还没有钉 `lkm_sha256` 和 `lkm_size`：上传候选模块 `UNVERIFIED-candidate-<目标 ID>-<提交短哈希>`，保留 5 天，用来[上机测试](#维护者怎么出一个新版本)。
+- 目标已经钉好：构建核对大小和 SHA-256，不一致就失败。在组织仓库的 `main` 上手动构建或推发版标签时，上传 `verified-ksu-lkm-<目标 ID>`。
+
+对应源码和许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 ## 发布标签和文件名
 
-从 1.0.0 起，模块版本独立于 ModAVD 整包。带 `feat` 或 `remove` 的改动升第二位，只有 `fix` 或 `change` 的升第三位，第一位由维护者决定。
+模块版本独立于 ModAVD 整包。带 `feat` 或 `remove` 的改动升第二位，只有 `fix` 或 `change` 的升第三位，第一位由维护者决定。
 
 - 正式标签为 `vX.Y.Z`，文件名仍是 `<目标 ID>_kernelsu-<ksu_version>_kernelsu.ko`，例如 `a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko`。上游 KernelSU 版本留在文件名里；Release 同时附各目标的 `.env` 和覆盖所有附件的 `SHA256SUMS.txt`（不含校验表本身）。
-- 老标签和历史 Release 保留不动。管理器使用的标签、文件名、大小和 SHA-256 仍由其 `internal/kernelsu/profile.go` 钉住；换模块时另开管理器 PR 更新，不改老 Release。
+- 已发布的标签和 Release 不改。管理器用的标签、文件名、大小和 SHA-256 钉在 ModAVDManager 的 `internal/kernelsu/profile.go`；换模块时另开管理器 PR 更新。
 
 ## 维护者怎么出一个新版本
 
 1. 改构建输入（`targets.json`、补丁、脚本）时，把 `lkm_sha256`、`lkm_size` 改回 `null`，开 PR。PR 构建通过后，在这次运行的 Actions 页面下载 `UNVERIFIED-candidate-…` 制品；step summary 里有它的大小和 SHA-256。用户看得见的改动，在同一个 PR 里加一个 [`changelog.d`](changelog.d/README.md) 文件。
-2. 在一次性的对应镜像测试实例上验证这份候选模块（a14 用 r14，a17 用 37.0 r08）：用 `modavd components import-ksu <解压出的 .ko 或文件夹> --lkm-sha256 <step summary 里的 SHA-256>` 导入，然后确认能加载，vermagic 是完整的内核版本串，卸载返回 EBUSY，客体能正常开机和关机。
+2. 在一次性的测试实例上装候选模块，确认能加载，vermagic 是完整的内核版本串，卸载返回 EBUSY，客体能正常开机和关机。
+   - Android 17（镜像 37.0 r08）：管理器按编进去的大小和 SHA-256 核对模块。在 ModAVDManager 的 `internal/kernelsu/profile.go` 里，把 `WindowsX64API37Profile` 中 `kernelsu.ko` 的这两个值改成候选模块的，编一份测试用的管理器；再把候选模块改名为 `kernelsu.ko`，替换测试根目录里 `sdk\emulator\engine-next\kernelsu\<KernelSU 版本>\<KMI>\` 下的同名文件。
+   - Android 14（镜像 r14）：用 `modavd components import-ksu <解压出的 .ko 或文件夹> --lkm-sha256 <step summary 里的 SHA-256>` 导入。
 3. 验证通过后，把 step summary 里的大小和 SHA-256 填进 `targets.json` 的 `lkm_size`、`lkm_sha256`，开 PR。这次 PR 构建会同时比对大小和哈希，不一致就失败。有条件时另做一次独立构建，确认哈希一致。
 4. **只有钉了大小和 SHA-256 且已经合进 `main` 的目标才发。** 有写权限的人在组织仓库的该 `main` 提交上执行 `git tag vX.Y.Z && git push origin vX.Y.Z`，替换成实际版本。没有版本文件要改。先核对 changelog 条目；不要用网页草稿 Release 建标签。
 5. CI 跳过未钉的目标（没有可发目标就失败），重新编译并同时核大小和 SHA-256；从上次标签以来新增的 `changelog.d/` 条目生成双语说明，建立正式 Release，沿用推上去的标签，不建草稿，也不需要预先提交校验表。
@@ -43,18 +50,17 @@ PR 构建用于验证。`targets.json` 里还没钉模块的 `lkm_sha256` 和 `l
 
 [Mirror upstream KernelSU](.github/workflows/mirror-upstream.yml) 每天查询 `tiann/KernelSU` 最新的正式发布，也可以在组织仓库的 `main` 上手动指定上游版本。已有 `upstream-vX.Y.Z` 时不覆盖。附件保留对应上游文件名：x86_64 的 `ksuinit`、Android `ksud`、android16-6.12 通用 LKM 和管理应用 APK，另附该上游标签的源码归档与 `SHA256SUMS.txt`。
 
-这个通用 LKM 不是本仓库为 AVD 编译、验证并钉值的模块，不拿来替换后者。镜像不设为最新发布，现有 `ksu-src-*` 源码发布不受影响。
+ModAVD 用的 `kernelsu.ko` 是本仓库编的，不是镜像里的通用 LKM。镜像不设为最新发布。`ksu-src-*` 存的是编模块用的 KernelSU 上游源码。
 
-## 已有实例升级
+## 安卓 14 老实例换新模块
 
-升级到随包带有新版 KernelSU 钉值的 ModAVD 后，正常关闭用过 KernelSU 的实例，再在「电脑检查」下载新版 KernelSU 组件，或运行 `modavd components fetch --kernelsu`。
+Android 17 实例不用操作：模块随整包更新，下次冷启动生效。安卓 14 老实例的完整用法见文档站的[归档：KernelSU](https://modavd.github.io/archive/kernelsu)。整包换到钉着新模块的版本以后：
 
-- 命令行对每个实例运行 `modavd ksu <i> install`，重建该实例的 ramdisk。
-- 在管理器里先点「移除 KernelSU」，保持清理数据选项未勾选，再点「启用 KernelSU」。
+1. 正常关机。改过 `meta-overlayfs` 目录里的配置或脚本的，先备份：重新启用会替换这个目录。
+2. 在管理器的「组件 → 可选组件 → KernelSU」下载新版组件，或运行 `modavd components fetch --kernelsu`。
+3. 在实例的「KernelSU」页点「停用 KernelSU」，不勾选「同时删除 KernelSU 应用和授权记录」，再点「启用」。用命令行时运行 `modavd ksu <i> install`。
 
-重新启用会重装随包的 `meta-overlayfs`。默认安装会复制已有的 `modules.img`，其中的模块内容会保留。改过 `meta-overlayfs` 目录内配置或脚本的用户，请先备份这些文件，重装会替换旧目录。
-
-缓存更新后，旧 ramdisk 的校验记录与新版模块哈希不同，实例在重建前会回退到原版 ramdisk 启动。
+重新启用会保留 `modules.img` 里已装的模块。做完第 3 步以前，实例用原版 ramdisk 启动，没有 KernelSU。
 
 ## 许可证和来源
 
