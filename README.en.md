@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Builds `kernelsu.ko` for ModAVD's Android 14 API 34 Google APIs x86_64 r14 and Android 17 API 37 Google APIs x86_64 r08 images. Their kernel releases are `6.1.23-android14-4-00257-g7e35917775b8-ab9964412` (KMI `android14-6.1`) and `6.12.81-android16-6-g4f69fc7b210c-ab16167562` (KMI `android16-6.12`). A generic prebuilt module for the same KMI is not guaranteed to load on these kernels.
+Builds `kernelsu.ko`, the KernelSU kernel module used by ModAVD. The module for Android 17 ships in the ModAVD package. The one for old Android 14 instances is downloaded on the manager's Components page. The modules are built for the kernels of the system images and carry the patches below; ModAVD does not use the generic upstream module.
 
 `targets.json` pins the Google kernel SHA-256, kernel source commit, KernelSU source commit, and DDK image digest. The build verifies `kernel-ranchu` and the Android CI manifest, then fetches the exact source with Git. The container prepares the kernel using its `IKCONFIG` and verifies the module name and full kernel release in the resulting ELF's `.modinfo`.
 
@@ -18,19 +18,26 @@ Builds `kernelsu.ko` for ModAVD's Android 14 API 34 Google APIs x86_64 r14 and A
 
 Use Docker, Python 3, and Git on Linux x86_64. Prepare a full KernelSU clone containing the configured `ksu_commit` and pass the target ID, checkout path, and working directory to `build-target.sh`. Outputs are in `<target ID>/out` under that directory. The log includes the module SHA-256 and vermagic.
 
-PR builds validate changes. While `lkm_sha256` and `lkm_size` are not pinned in `targets.json`, the build uploads its output as an artifact named `UNVERIFIED-candidate-<target ID>-<short commit hash>`, kept for 5 days, for device testing only. It is not a release. ModAVDManager never downloads a candidate, and its UI cannot import one. For device testing, import it with `modavd components import-ksu <file or folder> --lkm-sha256 <SHA-256>`, which explicitly trusts that digest. The release artifact, `verified-ksu-lkm-<target ID>`, is uploaded only by a manual build on official `main` or by a verified official release tag, and only when the output matches both the pinned size and SHA-256. The module is excluded from the installer. See [THIRD_PARTY.md](THIRD_PARTY.md) for corresponding source and licensing.
+What a PR build produces depends on `targets.json`:
+
+- The target has no pinned `lkm_sha256` and `lkm_size` yet: the build uploads a candidate module, `UNVERIFIED-candidate-<target ID>-<short commit hash>`, kept for 5 days, for [device testing](#how-maintainers-publish-a-new-version).
+- The target is pinned: the build checks the size and SHA-256 and fails on a mismatch. A manual build on the organization's `main` or a release tag uploads `verified-ksu-lkm-<target ID>`.
+
+See [THIRD_PARTY.md](THIRD_PARTY.md) for corresponding source and licensing.
 
 ## Release tag and file name
 
-Starting with 1.0.0, the module has its own version, independent of the full ModAVD package. Bump minor for any `feat` or `remove`, patch for `fix` or `change` only, and major only at a maintainer's direction.
+The module has its own version, independent of the full ModAVD package. Bump minor for any `feat` or `remove`, patch for `fix` or `change` only, and major only at a maintainer's direction.
 
 - Final tags are `vX.Y.Z`. Module filenames remain `<target ID>_kernelsu-<ksu_version>_kernelsu.ko`, for example `a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko`. The upstream version stays in the filename. A release also includes each target's `.env` and one `SHA256SUMS.txt` covering all other assets.
-- Historical tags and releases remain unchanged. The tag, filename, size and digest still live in ModAVDManager's `internal/kernelsu/profile.go`. Update that pin in a separate manager PR when adopting a new module, not by altering an old release.
+- Published tags and releases are not changed. The tag, filename, size and SHA-256 that the manager uses are pinned in ModAVDManager's `internal/kernelsu/profile.go`. Update them in a separate manager PR when adopting a new module.
 
 ## How maintainers publish a new version
 
 1. When changing build inputs (`targets.json`, patches, scripts), reset `lkm_sha256` and `lkm_size` to `null` and open a PR. Once the PR build passes, download the `UNVERIFIED-candidate-…` artifact from that run's Actions page. The step summary shows its size and SHA-256. A change users can see also adds a [`changelog.d`](changelog.d/README.md) file in the same PR.
-2. Validate the candidate on a disposable instance of the matching image (r14 for a14, 37.0 r08 for a17). Import it with `modavd components import-ksu <extracted .ko or folder> --lkm-sha256 <SHA-256 from the step summary>`, then check that it loads, its vermagic is the full kernel release, unloading returns EBUSY, and the guest boots and shuts down normally.
+2. Install the candidate on a disposable test instance and check that it loads, its vermagic is the full kernel release, unloading returns EBUSY, and the guest boots and shuts down normally.
+   - Android 17 (image 37.0 r08): the manager checks the module against a size and SHA-256 compiled into it. In ModAVDManager's `internal/kernelsu/profile.go`, change these two values of `kernelsu.ko` in `WindowsX64API37Profile` to those of the candidate and build a manager for the test. Then rename the candidate to `kernelsu.ko` and replace the file of that name in `sdk\emulator\engine-next\kernelsu\<KernelSU version>\<KMI>\` under the test root.
+   - Android 14 (image r14): import it with `modavd components import-ksu <extracted .ko or folder> --lkm-sha256 <SHA-256 from the step summary>`.
 3. Once it passes, copy the size and SHA-256 from the step summary into `lkm_size` and `lkm_sha256` in `targets.json` and open a PR. That PR build checks both the size and the digest and fails on a mismatch. When possible, confirm the digest with an independent build.
 4. **Only targets already pinned by both size and SHA-256 are released.** With Write access, after merging the pins to the organization repository's `main`, push the new tag from that commit: `git tag vX.Y.Z && git push origin vX.Y.Z`, replacing `vX.Y.Z`. There is no version file to bump. Check the changelog fragments first; do not make a draft Release to create the tag.
 5. CI skips unpinned targets (and fails if none can ship), rebuilds the others, and verifies both size and SHA-256. It generates bilingual notes from new `changelog.d/` fragments since the last tag and creates the final release. No draft, manual tag, or precommitted checksum is needed.
@@ -43,18 +50,17 @@ For a standalone release artifact (for example to recheck on a device), you can 
 
 [Mirror upstream KernelSU](.github/workflows/mirror-upstream.yml) checks the latest final release of `tiann/KernelSU` daily. You can also dispatch it on the organization's `main` for a specific upstream version. An existing `upstream-vX.Y.Z` is never overwritten. The mirror retains the upstream filenames for x86_64 `ksuinit`, Android `ksud`, the generic android16-6.12 LKM, and the manager APK, and adds a source archive for that upstream tag and `SHA256SUMS.txt`.
 
-The generic LKM does not replace the AVD module built, validated and pinned by this repository. A mirror is not marked latest, and existing `ksu-src-*` source releases remain unchanged.
+The `kernelsu.ko` used by ModAVD is built by this repository; it is not the generic LKM in the mirror. A mirror is not marked latest. The `ksu-src-*` releases hold the upstream KernelSU source that the modules are built from.
 
-## Upgrading existing instances
+## Switching old Android 14 instances to a new module
 
-Upgrade to a ModAVD release that pins the new KernelSU module. Shut down any instances using KernelSU normally, then download the new components from **PC Check** or run `modavd components fetch --kernelsu`.
+Android 17 instances need nothing: the module is updated with the package and takes effect on the next cold boot. For everything about KernelSU on old Android 14 instances, see [Archive: KernelSU](https://modavd.github.io/en/archive/kernelsu) on the documentation site. After updating to a ModAVD package that pins a new module:
 
-- From the CLI, run `modavd ksu <i> install` for each affected instance to rebuild its ramdisk.
-- In the Manager, select **Remove KernelSU**, leave data cleanup unchecked, then select **Enable KernelSU**.
+1. Shut down normally. If you changed settings or scripts in the `meta-overlayfs` directory, back them up first: enabling KernelSU again replaces that directory.
+2. Download the new components in the manager under Components → Optional components → KernelSU, or run `modavd components fetch --kernelsu`.
+3. On the instance's KernelSU page, click "Turn off KernelSU" and leave "Also delete the KernelSU app and its grants" unchecked, then click "Enable". On the command line, run `modavd ksu <i> install`.
 
-Re-enabling KernelSU reinstalls the bundled `meta-overlayfs`. The bundled installer copies the existing `modules.img`, preserving the module contents stored in that image. Back up any custom settings or scripts in the `meta-overlayfs` directory first, because reinstalling replaces that directory.
-
-Once the cached module changes, its checksum no longer matches the record for the old ramdisk, so the instance uses the stock ramdisk until it is rebuilt.
+Enabling KernelSU again keeps the modules installed in `modules.img`. Until step 3 is done, the instance starts with the stock ramdisk, without KernelSU.
 
 ## License and sources
 
