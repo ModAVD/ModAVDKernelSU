@@ -15,7 +15,7 @@
 - `x86_64-do_syscall_64-fallback.patch` 在 r14 缺少 `x64_sys_call` 时选用现有兼容入口，按顺序在前一份补丁之后应用。同样只列在 `a14-api34-6.1` 里；KernelSU v3.3.2 已包含同样的改动。
 - `disable-module-unload.patch` 禁止在线卸载。运行中的系统调用返回时仍可能经过模块代码，通过正常关闭客体移除模块。两个目标都用。
 - `observer-release-mount-reference.patch` 修正包监听对 `/data` 挂载的占用。KernelSU 监听 `/data/system` 的变化来更新包列表，原来注册监听后一直持有这个目录的路径引用，`/data` 因此在关机时卸不掉，要等到卸载超时，关机变慢，下次开机还要回放 ext4 日志、全盘检查（ModAVD/ModAVD#309）。补丁保留监听，注册后立即释放路径引用，inode 交给 `fsnotify` 的标记持有。两个目标都用。
-- `x86_64-ibt-static-calls.patch` 修正客体开着 IBT（间接分支跟踪）时一加载模块就内核崩溃、实例反复重启（ModAVD/ModAVD#1045）。IBT 要求间接调用落在 `ENDBR` 指令上，而内核开机时会抹掉自己从不间接调用的函数开头的 `ENDBR`，静态函数可能一开始就没有。模块从 kallsyms 取到这些函数的地址后用函数指针去调，就触发 `Missing ENDBR`。补丁把这些调用改成静态调用（static call），运行时是直接调用，IBT 不检查，客体的 IBT 照常开着。取自上游尚未合并的 [KernelSU#4116](https://github.com/tiann/KernelSU/pull/4116)。只列在 `a17-api37-6.12` 里。
+- `x86_64-ibt-static-calls.patch` 修正客体开着 IBT（间接分支跟踪）时一加载模块就内核崩溃、实例反复重启（ModAVD/ModAVD#1045）。IBT 要求间接调用落在 `ENDBR` 指令上，而内核开机时会抹掉自己从不间接调用的函数开头的 `ENDBR`，静态函数可能一开始就没有。模块从 kallsyms 取到这些函数的地址后用函数指针去调，就触发 `Missing ENDBR`。补丁把这些调用改成静态调用（static call），运行时是直接调用，IBT 不检查，客体的 IBT 照常开着。取自上游尚未合并的 [KernelSU#4116](https://github.com/tiann/KernelSU/pull/4116)。内核改用 FineIBT 时（内核命令行加 `cfi=fineibt`，或以后的镜像默认启用）模块仍会崩溃，锁定的镜像用的是 kCFI，换镜像时要重新核对。只列在 `a17-api37-6.12` 里。
 
 在 Linux x86_64 上使用 Docker、Python 3 和 Git。准备一份完整克隆，能解析配置中 `ksu_commit` 的 KernelSU Git 仓库，将目标 ID、该仓库路径和工作目录传给 `build-target.sh`。输出在工作目录的 `<目标 ID>/out`，日志包含模块的 SHA-256 和 vermagic。
 
