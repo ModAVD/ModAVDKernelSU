@@ -8,13 +8,14 @@
 
 | 目标 | 系统镜像 | 内核 | KMI | KernelSU | 本仓库补丁 |
 |---|---|---|---|---|---|
-| `a14-api34-6.1` | `x86_64-34_r14.zip` | `6.1.23-android14-4-00257-g7e35917775b8-ab9964412` | `android14-6.1` | `v3.3.1` | 四个都用了 |
-| `a17-api37-6.12` | `x86_64-37.0_r08.zip` | `6.12.81-android16-6-g4f69fc7b210c-ab16167562` | `android16-6.12` | `v3.3.2` | `disable-module-unload`、`observer-release-mount-reference` |
+| `a14-api34-6.1` | `x86_64-34_r14.zip` | `6.1.23-android14-4-00257-g7e35917775b8-ab9964412` | `android14-6.1` | `v3.3.1` | 除 `x86_64-ibt-static-calls` 外的四个 |
+| `a17-api37-6.12` | `x86_64-37.0_r08.zip` | `6.12.81-android16-6-g4f69fc7b210c-ab16167562` | `android16-6.12` | `v3.3.2` | `disable-module-unload`、`observer-release-mount-reference`、`x86_64-ibt-static-calls` |
 
 - `x86_64-seccomp-skip.patch` 保留内核已决定跳过的系统调用。后续重新读取系统调用号时仍保留这个结果。只列在 `a14-api34-6.1` 里；KernelSU v3.3.2 已包含同样的改动。
 - `x86_64-do_syscall_64-fallback.patch` 在 r14 缺少 `x64_sys_call` 时选用现有兼容入口，按顺序在前一份补丁之后应用。同样只列在 `a14-api34-6.1` 里；KernelSU v3.3.2 已包含同样的改动。
 - `disable-module-unload.patch` 禁止在线卸载。运行中的系统调用返回时仍可能经过模块代码，通过正常关闭客体移除模块。两个目标都用。
 - `observer-release-mount-reference.patch` 修正包监听对 `/data` 挂载的占用。KernelSU 监听 `/data/system` 的变化来更新包列表，原来注册监听后一直持有这个目录的路径引用，`/data` 因此在关机时卸不掉，要等到卸载超时，关机变慢，下次开机还要回放 ext4 日志、全盘检查（ModAVD/ModAVD#309）。补丁保留监听，注册后立即释放路径引用，inode 交给 `fsnotify` 的标记持有。两个目标都用。
+- `x86_64-ibt-static-calls.patch` 修正客体开着 IBT（间接分支跟踪）时一加载模块就内核崩溃、实例反复重启（ModAVD/ModAVD#1045）。IBT 要求间接调用落在 `ENDBR` 指令上，而内核开机时会抹掉自己从不间接调用的函数开头的 `ENDBR`，静态函数可能一开始就没有。模块从 kallsyms 取到这些函数的地址后用函数指针去调，就触发 `Missing ENDBR`。补丁把这些调用改成静态调用（static call），运行时是直接调用，IBT 不检查，客体的 IBT 照常开着。取自上游尚未合并的 [KernelSU#4116](https://github.com/tiann/KernelSU/pull/4116)。内核改用 FineIBT 时（内核命令行加 `cfi=fineibt`，或以后的镜像默认启用）模块仍会崩溃，锁定的镜像用的是 kCFI，换镜像时要重新核对。只列在 `a17-api37-6.12` 里。
 
 在 Linux x86_64 上使用 Docker、Python 3 和 Git。准备一份完整克隆，能解析配置中 `ksu_commit` 的 KernelSU Git 仓库，将目标 ID、该仓库路径和工作目录传给 `build-target.sh`。输出在工作目录的 `<目标 ID>/out`，日志包含模块的 SHA-256 和 vermagic。
 
@@ -64,4 +65,4 @@ Android 17 实例不用操作：模块随整包更新，下次冷启动生效。
 
 ## 许可证和来源
 
-本目录脚本和配置按 Apache-2.0 发布。KernelSU 补丁按 GPL-2.0-only 发布。许可证全文见 [LICENSE](LICENSE)。x86_64 AVD 构建思路参考 [avd-kernelsu-x86_64-MultiSU](https://github.com/imkamaran/avd-kernelsu-x86_64-MultiSU)。`x86_64-seccomp-skip.patch` 和 `x86_64-do_syscall_64-fallback.patch` 取自 [avd-kernelsu-x86_64](https://github.com/leemikepop/avd-kernelsu-x86_64) 提交 `d82e42733f08a03220dbbe72d7d998c162ca74d6` 的 `patches/` 目录，按 GPL-2.0-only 授权。avd-kernelsu-x86_64-MultiSU 是它的 fork，提交 `c4c5f421ba74b58b49d0a9f47fed2da97a836e8c` 里的这两个文件和它相同。补丁内容没有改动，只在文件开头加了来源说明。
+本目录脚本和配置按 Apache-2.0 发布。KernelSU 补丁按 GPL-2.0-only 发布。许可证全文见 [LICENSE](LICENSE)。x86_64 AVD 构建思路参考 [avd-kernelsu-x86_64-MultiSU](https://github.com/imkamaran/avd-kernelsu-x86_64-MultiSU)。`x86_64-seccomp-skip.patch` 和 `x86_64-do_syscall_64-fallback.patch` 取自 [avd-kernelsu-x86_64](https://github.com/leemikepop/avd-kernelsu-x86_64) 提交 `d82e42733f08a03220dbbe72d7d998c162ca74d6` 的 `patches/` 目录，按 GPL-2.0-only 授权。avd-kernelsu-x86_64-MultiSU 是它的 fork，提交 `c4c5f421ba74b58b49d0a9f47fed2da97a836e8c` 里的这两个文件和它相同。补丁内容没有改动，只在文件开头加了来源说明。`x86_64-ibt-static-calls.patch` 取自 KernelSU 上游 PR [#4116](https://github.com/tiann/KernelSU/pull/4116) 的提交 `bdb911ab90e81646bf6016918e783345e7051db4`，作者 Mateus Seiboth，按 GPL-2.0-only 授权，同样只加了来源说明。
